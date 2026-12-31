@@ -17,9 +17,10 @@ ENGINE_DIR="${ENGINE_DIR:-$HOME/.local/opt/linux-wallpaperengine}"
 WWE_SRC="${WWE_SRC:-$HOME/.local/share/wayland-wallpaperengine/src}"
 WWE_VERSION="${WWE_VERSION:-0.4.0}"
 ENGINE_REF="${ENGINE_REF:-b016d7d1fdcf4e5fd2f9c9fa420a8aaa07fee02d}"
+DEB_REV="${DEB_REV:-2}"
 ENGINE_SHORT="${ENGINE_REF:0:8}"
 PKG="wayland-wallpaperengine"
-VERSION="${WWE_VERSION}+eng.${ENGINE_SHORT}-1"
+VERSION="${WWE_VERSION}+eng.${ENGINE_SHORT}-${DEB_REV}"
 ARCH="amd64"
 UUID="wayland-wallpaperengine@bhuwanjoshi-01.github.io"
 
@@ -45,6 +46,25 @@ ln -s /opt/linux-wallpaperengine/linux-wallpaperengine "$STAGE/usr/bin/linux-wal
 # wwe CLI -> /usr/bin/wwe
 install -m 0755 "$WWE_SRC/bin/wwe" "$STAGE/usr/bin/wwe"
 
+# Distro fix: `gnome-extensions info` is localised (zh_CN prints "状态:" instead of
+# "State:"), which makes wwe's gnome_extension_state() regex miss the state and
+# report the extension as unknown / not enabled. Force the C locale for that call.
+python3 - "$STAGE/usr/bin/wwe" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+old = 'r = subprocess.run(["gnome-extensions", "info", EXTENSION_UUID], capture_output=True, text=True)'
+new = ('r = subprocess.run(["gnome-extensions", "info", EXTENSION_UUID], capture_output=True, text=True,\n'
+       '                           env={**os.environ, "LC_ALL": "C"})')
+if old in s:
+    p.write_text(s.replace(old, new, 1))
+    print("patched wwe: gnome-extensions info forced to LC_ALL=C")
+elif new in s:
+    print("wwe already patched")
+else:
+    sys.exit("wwe patch target not found (upstream changed?)")
+PY
+
 # GNOME Shell extension -> /usr/share/gnome-shell/extensions/<uuid>
 cp -a "$WWE_SRC/extension/$UUID" "$STAGE/usr/share/gnome-shell/extensions/$UUID"
 
@@ -58,6 +78,14 @@ install -m 0644 "$HERE/copyright" "$STAGE/usr/share/doc/$PKG/copyright"
 {
   cat <<EOF
 $PKG ($VERSION) unstable; urgency=medium
+
+  * Rebuild: force LC_ALL=C when wwe calls \`gnome-extensions info\`, so the
+    extension state is parsed correctly on non-English locales (zh_CN printed
+    "状态:" and wwe reported the extension as unknown / not enabled).
+
+ -- ziyue67 <191139726+ziyue67@users.noreply.github.com>  $(date -R)
+
+$PKG ($WWE_VERSION+eng.${ENGINE_SHORT}-1) unstable; urgency=medium
 
   * Initial packaging: wwe $WWE_VERSION, linux-wallpaperengine $ENGINE_SHORT
     (patched with the wwe Wayland app-id and external control socket patches),
